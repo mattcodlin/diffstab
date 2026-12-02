@@ -3,14 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build --config vite.pages.config.ts"
+    "dev": "vite --config vite.pages.config.ts",
+    "build": "node scripts/assemble-calculator.mjs && vite build --config vite.pages.config.ts",
+    "test": "node --experimental-strip-types --test src/lib/nameplate/*.test.ts"
   },
   "dependencies": {
     "clsx": "^2.1.1",
     "lucide-react": "^0.510.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "tailwind-merge": "^3.5.0"
+    "tailwind-merge": "^3.5.0",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.0",

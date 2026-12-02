@@ -1,0 +1,22 @@
+{
+  "unit": "Kawerau T13 auto-transformer, ABB drawing 617787, contract KAW-1",
+  "note": "Ground truth read from the rating-plate drawing, not from the photograph. The photo is the same plate. T13 is the drawing title; the stainless plate itself is marked KAW-1. The black MMS 1002294 sticker is a separate asset tag.",
+  "fields": {
+    "name": "KAW-1",
+    "phases": 3,
+    "ratingMva": 50,
+    "hvKv": 220,
+    "lvKv": 110,
+    "percentZ": 9.99,
+    "hvCt": null,
+    "lvCt": null
+  },
+  "ratingNote": "Cooling ratings are ONAN 50 / ONAF 70 / ODAF 80 MVA. Impedance is printed at 50 MVA, so 50 is the MVA that matches percentZ. The tap table currents are shown at 80 MVA. A further 100 MVA ODAF hot-spot rating is noted on the plate.",
+  "impedanceNote": "HV-LV percent at 75 C on the 50 MVA base: position 1 = 9.71, position 9 = 9.99, position 17 = 10.71. The nominal 220 kV tap is not one of those three positions, so 9.99 (the middle quoted value) is the figure to fill, with the other two kept in the note.",
+  "voltageNote": "Nominal tap is 220000 V / 110000 V. At 80 MVA that is about 210 A / 420 A.",
+  "ctNote": "The only ratios on the plate are winding-temperature CTs: WTI series 350/5 and WTI common 300/5. Those are not the HV and LV line CTs, so hvCt and lvCt stay empty.",
+  "vectorGroup": "YNa0",
+  "frequencyHz": 50,
+  "serial": "140314",
+  "year": 1991
+}
