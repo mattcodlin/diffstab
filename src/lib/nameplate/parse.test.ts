@@ -112,6 +112,53 @@ describe("parseNameplateResponse", () => {
     assert.equal(byKey.lvCt, "300");
   });
 
+  it("prefers the contract code over a bare serial", () => {
+    const parsed = parseNameplateResponse(
+      JSON.stringify({
+        warnings: [],
+        fields: [
+          {
+            key: "name",
+            value: "140314",
+            rawText: "140314",
+            note: "Specification number: KAW-1; Manuf S/No: 140314",
+          },
+        ],
+      }),
+    );
+    assert.equal(parsed.fields[0]?.value, "KAW-1");
+    assert.match(parsed.fields[0]?.note ?? "", /140314/);
+  });
+
+  it("divides a full volts figure by 1000 when the model drops a zero", () => {
+    const parsed = parseNameplateResponse(
+      JSON.stringify({
+        warnings: [],
+        fields: [
+          { key: "hvKv", value: "220", rawText: "220000 V" },
+          { key: "lvKv", value: "11", rawText: "110000" },
+        ],
+      }),
+    );
+    const byKey = Object.fromEntries(parsed.fields.map((field) => [field.key, field.value]));
+    assert.equal(byKey.hvKv, "220");
+    assert.equal(byKey.lvKv, "110");
+  });
+
+  it("collapses a padded note and warning", () => {
+    const pad = " ".repeat(800);
+    const parsed = parseNameplateResponse(
+      JSON.stringify({
+        warnings: [`Glare on the centre.${pad}`],
+        fields: [{ key: "percentZ", value: "9.99", rawText: "9.99", note: `Pos 9: 9.99.${pad}Pos 1: 9.71.` }],
+      }),
+    );
+    assert.ok((parsed.fields[0]?.note.length ?? 0) <= 300);
+    assert.ok(!parsed.fields[0]?.note.includes("    "));
+    assert.match(parsed.fields[0]?.note ?? "", /9\.71/);
+    assert.ok((parsed.warnings[0]?.length ?? 0) <= 300);
+  });
+
   it("rejects the manufacturer name on its own", () => {
     const parsed = parseNameplateResponse(
       JSON.stringify({ warnings: [], fields: [{ key: "name", value: "ABB", rawText: "ABB" }] }),
@@ -130,12 +177,19 @@ describe("parseBox", () => {
     });
   });
 
-  it("reads a pixel rectangle when the image size is known", () => {
-    const box = parseBox([517, 400, 667, 430], { width: 1600, height: 1100 });
+  it("reads Gemini 0-1000 boxes as ymin, xmin, ymax, xmax", () => {
+    const box = parseBox([117, 72, 124, 90]);
     assert.ok(box);
-    assert.ok(Math.abs(box.x - 517 / 1600) < 1e-4);
-    assert.ok(Math.abs(box.y - 400 / 1100) < 1e-4);
+    assert.ok(Math.abs(box.y - 0.117) < 1e-3);
+    assert.ok(Math.abs(box.x - 0.072) < 1e-3);
     assert.ok(box.w > box.h);
+  });
+
+  it("treats coordinates above 1000 as pixels when the image size is known", () => {
+    const box = parseBox([200, 400, 800, 1100], { width: 1600, height: 1100 });
+    assert.ok(box);
+    assert.ok(Math.abs(box.x - 200 / 1600) < 1e-3);
+    assert.ok(Math.abs(box.y - 400 / 1100) < 1e-3);
   });
 });
 
@@ -144,5 +198,8 @@ describe("nameplatePrompt", () => {
     const prompt = nameplatePrompt(2);
     for (const key of FIELD_ORDER) assert.match(prompt, new RegExp(key));
     assert.match(prompt, /glare-reduced/);
+    assert.match(prompt, /ymin, xmin, ymax, xmax/);
+    assert.match(prompt, /110000 V is 110/);
+    assert.match(prompt, /contract/i);
   });
 });

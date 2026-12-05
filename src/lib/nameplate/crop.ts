@@ -14,7 +14,7 @@ export function suggestPlateCrop(luma: Uint8Array, width: number, height: number
   const xStep = Math.max(2, Math.round(width / 48));
   for (let y0 = 0; y0 < height - 8; y0 += yStep) {
     for (let x0 = 0; x0 < width - 8; x0 += xStep) {
-      for (let hh = Math.round(height * 0.32); hh <= Math.round(height * 0.78); hh += yStep * 2) {
+      for (let hh = Math.round(height * 0.32); hh <= Math.round(height * 0.92); hh += yStep * 2) {
         const y1 = y0 + hh;
         if (y1 > height) break;
         for (let ww = Math.round(width * 0.3); ww <= Math.round(width * 0.88); ww += xStep * 2) {
@@ -54,15 +54,25 @@ export function suggestPlateCrop(luma: Uint8Array, width: number, height: number
   while (x0 < x1 - 8 && colMean(integral, width, y0, y1, x0) < threshold) x0++;
   while (x1 < width - 1 && colMean(integral, width, y0, y1, x1) > threshold) x1++;
 
-  const sticker = darkStickerBottom(luma, width, x0, y0, x1, y1);
-  if (sticker > y0) y0 = sticker;
+  // The lower edge of a plate is often duller than the glare in the middle.
+  // Keep walking, then add a pad, so the crop errs toward including that edge.
+  const soft = ring + 6;
+  let extra = 0;
+  const extraLimit = Math.round(height * 0.14);
+  while (y1 < height - 1 && extra < extraLimit && rowMean(integral, width, x0, x1, y1) > soft) {
+    y1++;
+    extra++;
+  }
+  y1 = Math.min(height, y1 + Math.round(height * 0.04));
 
-  const padX = Math.round(width * 0.02);
-  const padY = Math.round(height * 0.025);
+  const sticker = darkStickerBottom(luma, width, x0, y0, x1, y1);
+  const cutSticker = sticker > y0;
+  if (cutSticker) y0 = sticker;
+
+  const padX = Math.round(width * 0.015);
   x0 = Math.max(0, x0 - padX);
-  y0 = Math.max(0, y0 - Math.round(height * 0.012));
   x1 = Math.min(width, x1 + padX);
-  y1 = Math.min(height, y1 + padY);
+  if (!cutSticker) y0 = Math.max(0, y0 - Math.round(height * 0.008));
   if (x1 - x0 < 8 || y1 - y0 < 8) return null;
   return { x: x0 / width, y: y0 / height, w: (x1 - x0) / width, h: (y1 - y0) / height };
 }
@@ -132,7 +142,7 @@ function darkStickerBottom(
     let run = 0;
     let best = 0;
     for (let x = x0; x < x1; x++) {
-      if (luma[y * width + x] < 70) {
+      if (luma[y * width + x] < 115) {
         run++;
         if (run > best) best = run;
       } else {

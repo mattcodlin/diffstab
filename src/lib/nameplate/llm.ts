@@ -13,6 +13,12 @@ export interface LlmImage {
   base64: string;
 }
 
+/** Output budget. Gemini thinking tokens count against this cap. */
+export const OUTPUT_TOKEN_CAP = 16384;
+
+/** Thinking budget so a long chain of thought cannot consume the whole reply. */
+export const THINKING_TOKEN_BUDGET = 8192;
+
 export class LlmError extends Error {
   status?: number;
   constructor(message: string, status?: number) {
@@ -56,28 +62,37 @@ async function gemini(
       inlineData: { mimeType: image.mime, data: image.base64 },
     })),
   ];
-  const withSchema = {
-    contents: [{ role: "user", parts }],
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: 2500,
-      responseMimeType: "application/json",
-      responseSchema: GEMINI_SCHEMA,
-    },
-  };
-  const loose = {
-    contents: [{ role: "user", parts }],
-    generationConfig: { maxOutputTokens: 2500, responseMimeType: "application/json" },
-  };
-
-  const first = await postJson(url, withSchema, { "x-goog-api-key": apiKey }, signal);
-  if (first.ok) return textFromGemini(first.body);
-  if (first.status === 400) {
-    const second = await postJson(url, loose, { "x-goog-api-key": apiKey }, signal);
-    if (second.ok) return textFromGemini(second.body);
-    throw new LlmError(providerMessage("Gemini", second.status, second.body), second.status);
+  const plans = [
+    { schema: true, thinking: true },
+    { schema: true, thinking: false },
+    { schema: false, thinking: false },
+  ];
+  let last: HttpResult | null = null;
+  for (const plan of plans) {
+    last = await postJson(
+      url,
+      { contents: [{ role: "user", parts }], generationConfig: geminiConfig(plan) },
+      { "x-goog-api-key": apiKey },
+      signal,
+    );
+    if (last.ok) return textFromGemini(last.body);
+    if (last.status !== 400) break;
   }
-  throw new LlmError(providerMessage("Gemini", first.status, first.body), first.status);
+  throw new LlmError(
+    httpFailureMessage("Gemini", last?.status ?? 0, last?.body, model),
+    last?.status,
+  );
+}
+
+function geminiConfig(plan: { schema: boolean; thinking: boolean }): Record<string, unknown> {
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0,
+    maxOutputTokens: OUTPUT_TOKEN_CAP,
+    responseMimeType: "application/json",
+  };
+  if (plan.schema) generationConfig.responseSchema = GEMINI_SCHEMA;
+  if (plan.thinking) generationConfig.thinkingConfig = { thinkingBudget: THINKING_TOKEN_BUDGET };
+  return generationConfig;
 }
 
 async function openAiCompatible(
@@ -99,20 +114,26 @@ async function openAiCompatible(
   const strict = {
     model,
     temperature: 0,
-    max_tokens: 2500,
+    max_tokens: OUTPUT_TOKEN_CAP,
     response_format: { type: "json_object" },
     messages: [{ role: "user", content }],
   };
-  const loose = { model, max_tokens: 2500, messages: [{ role: "user", content }] };
+  const loose = { model, max_tokens: OUTPUT_TOKEN_CAP, messages: [{ role: "user", content }] };
   const headers = { Authorization: `Bearer ${apiKey}` };
   const first = await postJson(url, strict, headers, signal);
   if (first.ok) return textFromOpenAI(first.body);
   if (first.status === 400) {
     const second = await postJson(url, loose, headers, signal);
     if (second.ok) return textFromOpenAI(second.body);
-    throw new LlmError(providerMessage("The model server", second.status, second.body), second.status);
+    throw new LlmError(
+      httpFailureMessage("The model server", second.status, second.body, model),
+      second.status,
+    );
   }
-  throw new LlmError(providerMessage("The model server", first.status, first.body), first.status);
+  throw new LlmError(
+    httpFailureMessage("The model server", first.status, first.body, model),
+    first.status,
+  );
 }
 
 interface HttpResult {
@@ -152,6 +173,12 @@ async function postJson(
 }
 
 export function textFromGemini(body: unknown): string {
+  const reason = dig(body, ["candidates", 0, "finishReason"]);
+  if (reason === "MAX_TOKENS") {
+    throw new LlmError(
+      "Gemini stopped at the output token limit (MAX_TOKENS), so the nameplate JSON was cut off and nothing was filled. Crop tighter around the plate and read again.",
+    );
+  }
   const parts = dig(body, ["candidates", 0, "content", "parts"]);
   if (!Array.isArray(parts)) {
     throw new LlmError(providerMessage("Gemini", 200, body) || "Gemini returned no text.");
@@ -169,6 +196,12 @@ export function textFromGemini(body: unknown): string {
 }
 
 export function textFromOpenAI(body: unknown): string {
+  const reason = dig(body, ["choices", 0, "finish_reason"]);
+  if (reason === "length") {
+    throw new LlmError(
+      "The model stopped because the reply hit its length limit, so the nameplate JSON was cut off and nothing was filled. Crop tighter around the plate and read again.",
+    );
+  }
   const content = dig(body, ["choices", 0, "message", "content"]);
   if (typeof content === "string" && content.trim()) return content;
   if (Array.isArray(content)) {
@@ -192,6 +225,18 @@ export function assertEndpoint(baseUrl: string): string {
     throw new LlmError("The endpoint must be https, or http on localhost.");
   }
   return url.toString().replace(/\/$/, "");
+}
+
+export function httpFailureMessage(
+  who: string,
+  status: number,
+  body: unknown,
+  model: string,
+): string {
+  if (status === 429) {
+    return `${who} returned 429 for ${model || "this model"}. Pro models have a free-tier limit of 0. Use gemini-3.5-flash, the default, or enable billing on this API key.`;
+  }
+  return providerMessage(who, status, body);
 }
 
 function providerMessage(who: string, status: number, body: unknown): string {
@@ -229,7 +274,7 @@ function dig(value: unknown, path: Array<string | number>): unknown {
 const GEMINI_SCHEMA = {
   type: "OBJECT",
   properties: {
-    warnings: { type: "ARRAY", items: { type: "STRING" } },
+    warnings: { type: "ARRAY", items: { type: "STRING", maxLength: 300 } },
     fields: {
       type: "ARRAY",
       items: {
@@ -237,8 +282,8 @@ const GEMINI_SCHEMA = {
         properties: {
           key: { type: "STRING" },
           value: { type: "STRING" },
-          rawText: { type: "STRING" },
-          note: { type: "STRING" },
+          rawText: { type: "STRING", maxLength: 120 },
+          note: { type: "STRING", maxLength: 300 },
           confidence: { type: "NUMBER" },
           box: { type: "ARRAY", items: { type: "NUMBER" } },
         },

@@ -3,12 +3,15 @@ import { blobToBase64, preparePlateImage } from "./image.ts";
 import { completeNameplate, type LlmRequest } from "./llm.ts";
 import { readWords } from "./ocr.ts";
 import { parseNameplateResponse } from "./parse.ts";
+import { reviewFields } from "./plausibility.ts";
 import type { Box, BoxSource, ParsedField } from "./types.ts";
 
 export interface ExtractedField extends ParsedField {
-  /** Box on the full photo the user is looking at. */
+  /** Box on the full photo the user is looking at. Null until OCR confirms it. */
   box: Box | null;
   boxSource: BoxSource;
+  /** Review checkbox starts off. */
+  needsReview: boolean;
 }
 
 export interface Extraction {
@@ -41,10 +44,11 @@ export async function extractNameplate(args: {
   if (args.signal.aborted) throw new DOMException("Aborted", "AbortError");
 
   const parsed = parseNameplateResponse(text, imageSize);
-  const warnings = [...parsed.warnings];
+  const review = reviewFields(parsed.fields, words);
+  const warnings = [...parsed.warnings, ...review.warnings];
   if (words.length === 0) {
     warnings.push(
-      "Highlights use the model's positions. Local word boxes were not found to tighten them.",
+      "No word positions were read on the photo, so values are not highlighted until they can be matched to the image.",
     );
   }
 
@@ -54,6 +58,7 @@ export async function extractNameplate(args: {
       ...field,
       box: snapped.box ? mapBox(snapped.box, args.crop) : null,
       boxSource: snapped.box ? snapped.source : "none",
+      needsReview: Boolean(review.needsReview[field.key]),
     };
   });
 

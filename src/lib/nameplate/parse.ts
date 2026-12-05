@@ -95,7 +95,12 @@ function parseField(
 
   const rawText = clip(asText(record.rawText ?? record.raw ?? ""));
   let note = clip(asText(record.note ?? ""));
-  const valueText = asText(record.value);
+  let valueText = asText(record.value);
+  if (key === "name") {
+    const resolved = preferContractName(valueText, rawText, note);
+    valueText = resolved.value;
+    note = resolved.note;
+  }
   const box = parseBox(record.box ?? record.bbox, image);
 
   if ((key === "hvCt" || key === "lvCt") && WTI.test(`${rawText} ${note} ${valueText}`)) {
@@ -176,6 +181,13 @@ function toKv(n: number, text: string): number {
     const unit = match[2].toLowerCase().replace(/\s/g, "");
     if (Number.isFinite(rawN)) return unit === "kv" ? rawN : rawN / 1000;
   }
+  const figures = [...text.matchAll(/\b(\d{4,7})\b/g)].map((item) => Number(item[1]));
+  for (const figure of figures) {
+    const kv = figure / 1000;
+    const scale = Math.max(1, n * 10);
+    if (Math.abs(kv - n) < 0.05 || Math.abs(kv - n * 10) < 0.05 * scale) return kv;
+  }
+  if (figures.length === 1) return figures[0] / 1000;
   if (n >= 1000) return n / 1000;
   return n;
 }
@@ -204,6 +216,29 @@ function toPhases(value: string, raw: string): 1 | 2 | 3 | null {
   return null;
 }
 
+function preferContractName(
+  value: string,
+  raw: string,
+  note: string,
+): { value: string; note: string } {
+  const designation = contractCode(`${value} ${raw} ${note}`);
+  const current = (isBlank(value) ? raw : value).replace(/\s+/g, "");
+  if (designation && /^\d{4,}$/.test(current)) {
+    const serialNote = note.includes(current) ? note : `${note} Serial ${current}`.trim();
+    return { value: designation, note: clip(serialNote) };
+  }
+  return { value, note };
+}
+
+/** Contract / specification code such as KAW-1, when that line is labeled. */
+function contractCode(text: string): string | null {
+  const match = text.match(
+    /(?:contract|specification)(?:\s+\w+){0,4}\s*[:\s]\s*([A-Za-z]{2,}\s*-\s*\d{1,4})\b/i,
+  );
+  if (!match) return null;
+  return match[1].replace(/\s+/g, "").toUpperCase();
+}
+
 function cleanName(value: string, raw: string): string | null {
   const name = (isBlank(value) ? raw : value).replace(/\s+/g, " ").trim().slice(0, 80);
   if (name.length < 2) return null;
@@ -225,18 +260,16 @@ export function parseBox(input: unknown, image?: { width: number; height: number
     const nums = input.slice(0, 4).map((item) => Number(item));
     if (nums.some((n) => !Number.isFinite(n))) return null;
     const max = Math.max(...nums.map((n) => Math.abs(n)));
-    if (max <= 1.5) {
-      const [x0, y0, x1, y1] = nums;
-      if (x1 > x0 && y1 > y0) return clampBox({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
-      return null;
+    if (max <= 1000) {
+      const scale = max <= 1.5 ? 1 : max <= 100 ? 100 : 1000;
+      const [ymin, xmin, ymax, xmax] = nums.map((n) => n / scale);
+      return clampBox({ x: xmin, y: ymin, w: xmax - xmin, h: ymax - ymin });
     }
     if (image && image.width > 1 && image.height > 1) {
       const pixel = boxFromPixels(nums, image.width, image.height);
       if (pixel) return pixel;
     }
-    const scale = max <= 100 ? 100 : 1000;
-    const [ymin, xmin, ymax, xmax] = nums.map((n) => n / scale);
-    return clampBox({ x: xmin, y: ymin, w: xmax - xmin, h: ymax - ymin });
+    return null;
   }
   if (!input || typeof input !== "object") return null;
   const record = input as Record<string, unknown>;
@@ -383,8 +416,10 @@ function stringList(value: unknown): string[] {
   return value.map((item) => clip(asText(item))).filter((item) => item.length > 0);
 }
 
+export const NOTE_LIMIT = 300;
+
 function clip(value: string): string {
-  return value.replace(/\s+/g, " ").trim().slice(0, 400);
+  return value.replace(/\s+/g, " ").trim().slice(0, NOTE_LIMIT);
 }
 
 function unique(items: string[]): string[] {

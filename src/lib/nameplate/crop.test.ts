@@ -24,6 +24,26 @@ describe("suggestPlateCrop", () => {
     assert.ok(crop.y > stickerY);
   });
 
+  it("keeps a duller bottom edge and still drops the sticker", () => {
+    const width = 100;
+    const height = 150;
+    const luma = new Uint8Array(width * height);
+    luma.fill(100);
+    for (let y = 36; y < 100; y++) {
+      for (let x = 16; x < 84; x++) luma[y * width + x] = 200;
+    }
+    for (let y = 100; y < 124; y++) {
+      for (let x = 16; x < 84; x++) luma[y * width + x] = 150;
+    }
+    for (let y = 16; y < 28; y++) {
+      for (let x = 40; x < 60; x++) luma[y * width + x] = 80;
+    }
+    const crop = suggestPlateCrop(luma, width, height);
+    assert.ok(crop);
+    assert.ok(crop.y > 28 / height);
+    assert.ok(crop.y + crop.h >= 122 / height);
+  });
+
   it("returns null on a flat field", () => {
     const luma = new Uint8Array(80 * 80);
     luma.fill(140);

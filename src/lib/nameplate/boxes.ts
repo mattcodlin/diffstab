@@ -13,8 +13,10 @@ export function mapBox(box: Box, frame: Box | null): Box | null {
 }
 
 /**
- * Tighten a model box to OCR word boxes when the words agree and sit near it.
- * A second copy of the same number elsewhere on the plate does not steal the box.
+ * A highlight is drawn only when OCR words match the extracted text.
+ * The model's box is a hint for which copy to pick. It is never drawn on its own.
+ * A distinctive string (a decimal, a code, or a long volts figure) may match
+ * anywhere on the image when nothing sits near the model's box.
  */
 export function snapToWords(
   model: Box | null,
@@ -23,7 +25,7 @@ export function snapToWords(
 ): { box: Box | null; source: BoxSource } {
   const wanted = tokens(rawText);
   if (wanted.length === 0 || words.length === 0) {
-    return { box: model, source: model ? "model" : "none" };
+    return { box: null, source: "none" };
   }
 
   const candidates: { score: number; box: Box }[] = [];
@@ -39,18 +41,28 @@ export function snapToWords(
       }
     }
   }
+  if (candidates.length === 0) return { box: null, source: "none" };
 
-  if (candidates.length === 0) return { box: model, source: model ? "model" : "none" };
-  const bestScore = Math.max(...candidates.map((item) => item.score));
-  const good = candidates.filter((item) => item.score >= bestScore - 0.05);
-  if (!model) return { box: good[0]?.box ?? null, source: "ocr" };
-
-  good.sort((a, b) => centerDist(a.box, model) - centerDist(b.box, model));
-  const nearest = good[0];
-  if (nearest && centerDist(nearest.box, model) <= 0.12) {
-    return { box: nearest.box, source: "ocr" };
+  if (model) {
+    const near = candidates
+      .filter((item) => item.score >= 0.5 && centerDist(item.box, model) <= 0.15)
+      .sort(
+        (a, b) => b.score - a.score || centerDist(a.box, model) - centerDist(b.box, model),
+      );
+    if (near[0]) return { box: near[0].box, source: "ocr" };
   }
-  return { box: model, source: "model" };
+
+  if (isDistinctive(rawText)) {
+    const best = [...candidates].sort((a, b) => b.score - a.score)[0];
+    if (best && best.score >= 0.75) return { box: best.box, source: "ocr" };
+  }
+  return { box: null, source: "none" };
+}
+
+function isDistinctive(text: string): boolean {
+  return tokens(text).some(
+    (token) => /[a-z.]/.test(token) || token.replace(/\D/g, "").length >= 5,
+  );
 }
 
 export function tokens(text: string): string[] {

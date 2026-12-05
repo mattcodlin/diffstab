@@ -27,6 +27,7 @@ interface Row {
   confidence: number;
   box: Box | null;
   boxSource: "model" | "ocr" | "none";
+  needsReview: boolean;
 }
 
 export function NameplatePanel({
@@ -569,12 +570,13 @@ function rowsFrom(result: Extraction): Row[] {
       key,
       found,
       draft: field?.value ?? "",
-      checked: found,
+      checked: found && !field?.needsReview,
       rawText: field?.rawText ?? "",
       note: field?.note ?? "",
       confidence: field?.confidence ?? 0,
       box: field?.box ?? null,
       boxSource: field?.boxSource ?? "none",
+      needsReview: Boolean(field?.needsReview),
     };
   });
 }
@@ -743,7 +745,7 @@ function ReviewRow({
           <span className="size-2.5 shrink-0 rounded-xs" style={{ background: meta.color }} />
           <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">{meta.label}</span>
         </button>
-        {row.found && row.confidence < 0.55 ? (
+        {row.found && (row.needsReview || row.confidence < 0.55) ? (
           <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-copper">Check</span>
         ) : null}
       </div>
@@ -768,11 +770,9 @@ function ReviewRow({
       {row.rawText ? <p className="mt-1 font-mono text-[11px] text-muted">Plate: {row.rawText}</p> : null}
       {row.note ? <p className="mt-1 text-xs leading-relaxed text-muted">{row.note}</p> : null}
       {row.box ? (
-        <p className="mt-1 text-[11px] text-subtle">
-          {row.boxSource === "ocr" ? "Box tightened to the words on the photo." : "Box from the model."}
-        </p>
+        <p className="mt-1 text-[11px] text-subtle">Matched to text on the photo.</p>
       ) : row.found ? (
-        <p className="mt-1 text-[11px] text-subtle">No position, so this value is not highlighted.</p>
+        <p className="mt-1 text-[11px] text-subtle">Location not confirmed.</p>
       ) : null}
     </div>
   );
